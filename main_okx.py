@@ -57,7 +57,7 @@ SEEDED_PAIR_STATS = {
     "DOGEUSDT": {"trades": 2, "tp": 1, "sl": 1, "net": 0.122090},
     "HBARUSDT": {"trades": 1, "tp": 1, "sl": 0, "net": 0.445959},
     "SOLUSDT": {"trades": 1, "tp": 0, "sl": 1, "net": -0.126064},
-    "AAVEUSDT": {"trades": 0, "tp": 0, "sl": 0, "net": 0.0},
+    "AAVEUSDT": {"trades": 2, "tp": 1, "sl": 1, "net": 0.243216},
     "DOTUSDT": {"trades": 0, "tp": 0, "sl": 0, "net": 0.0},
     "XRPUSDT": {"trades": 0, "tp": 0, "sl": 0, "net": 0.0},
 }
@@ -182,13 +182,13 @@ def default_state() -> dict:
         "daily_start_wallet": None,
         "daily_realized_pnl": 0.0,
         "daily_loss_stop_active": False,
-        "total_closed_trades": 26,
-        "total_tp_hits": 10,
-        "total_sl_hits": 16,
-        "total_net_pnl": 0.298902,
-        "current_consecutive_losses": 3,
+        "total_closed_trades": 28,
+        "total_tp_hits": 11,
+        "total_sl_hits": 17,
+        "total_net_pnl": 0.542118,
+        "current_consecutive_losses": 0,
         "max_consecutive_losses_seen": 6,
-        "latest_balance": 33.0314,
+        "latest_balance": 33.1018,
         "loss_pause_until": None,
         "loss_pause_applied_at_streak": None,
         "loss_warning_sent_at_streak": None,
@@ -207,14 +207,14 @@ def migrate_state(state: dict) -> dict:
 
     loaded_closed_trades = int(migrated.get("total_closed_trades") or 0)
     corrected_record_seed = False
-    if loaded_closed_trades < 26:
-        migrated["total_closed_trades"] = 26
-        migrated["total_tp_hits"] = 10
-        migrated["total_sl_hits"] = 16
-        migrated["total_net_pnl"] = 0.298902
-        migrated["current_consecutive_losses"] = 3
+    if loaded_closed_trades < 28:
+        migrated["total_closed_trades"] = 28
+        migrated["total_tp_hits"] = 11
+        migrated["total_sl_hits"] = 17
+        migrated["total_net_pnl"] = 0.542118
+        migrated["current_consecutive_losses"] = 0
         migrated["max_consecutive_losses_seen"] = 6
-        migrated["latest_balance"] = 33.0314
+        migrated["latest_balance"] = 33.1018
         corrected_record_seed = True
     else:
         migrated["total_closed_trades"] = loaded_closed_trades
@@ -226,7 +226,7 @@ def migrate_state(state: dict) -> dict:
     if corrected_record_seed:
         pass
     elif "current_consecutive_losses" not in state:
-        migrated["current_consecutive_losses"] = int(state.get("consecutive_losses", 3) or 3)
+        migrated["current_consecutive_losses"] = int(state.get("consecutive_losses", 0) or 0)
     else:
         migrated["current_consecutive_losses"] = int(migrated.get("current_consecutive_losses") or 0)
 
@@ -256,6 +256,12 @@ def migrate_state(state: dict) -> dict:
         existing["tp"] = int(existing.get("tp") or 0)
         existing["sl"] = int(existing.get("sl") or 0)
         existing["net"] = float(existing.get("net") or 0.0)
+
+        if symbol == "AAVEUSDT" and existing["trades"] < 2:
+            existing["trades"] = 2
+            existing["tp"] = 1
+            existing["sl"] = 1
+            existing["net"] = 0.243216
 
     migrated["pair_stats"] = pair_stats
 
