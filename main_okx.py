@@ -18,7 +18,7 @@ VERSION = "SMC_BOS_RETEST_V1"
 BASE_URL = os.getenv("BYBIT_BASE_URL", "https://api.bybit.com")
 STATE_FILE = "state_smc_bos_retest.json"
 
-SYMBOLS = ["DOGEUSDT", "HBARUSDT", "BTCUSDT", "ETHUSDT", "AAVEUSDT", "DOTUSDT", "XRPUSDT"]
+SYMBOLS = ["DOGEUSDT", "BTCUSDT", "AAVEUSDT", "DOTUSDT", "XRPUSDT"]
 CATEGORY = "linear"
 
 ENTRY_INTERVAL = "60"
