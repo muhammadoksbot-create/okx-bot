@@ -182,13 +182,13 @@ def default_state() -> dict:
         "daily_start_wallet": None,
         "daily_realized_pnl": 0.0,
         "daily_loss_stop_active": False,
-        "total_closed_trades": 28,
+        "total_closed_trades": 31,
         "total_tp_hits": 11,
-        "total_sl_hits": 17,
-        "total_net_pnl": 0.542118,
-        "current_consecutive_losses": 0,
+        "total_sl_hits": 20,
+        "total_net_pnl": -0.609583,
+        "current_consecutive_losses": 3,
         "max_consecutive_losses_seen": 6,
-        "latest_balance": 33.1018,
+        "latest_balance": 31.9398,
         "loss_pause_until": None,
         "loss_pause_applied_at_streak": None,
         "loss_warning_sent_at_streak": None,
@@ -206,21 +206,31 @@ def migrate_state(state: dict) -> dict:
     migrated.update(state)
 
     loaded_closed_trades = int(migrated.get("total_closed_trades") or 0)
+    loaded_tp_hits = int(migrated.get("total_tp_hits") or 0)
+    loaded_sl_hits = int(migrated.get("total_sl_hits") or 0)
+    loaded_net_pnl = float(migrated.get("total_net_pnl") or 0.0)
     corrected_record_seed = False
-    if loaded_closed_trades < 28:
-        migrated["total_closed_trades"] = 28
+    old_28_seed_record = (
+        loaded_closed_trades == 28
+        and loaded_tp_hits == 11
+        and loaded_sl_hits == 17
+        and abs(loaded_net_pnl - 0.542118) <= 0.000001
+    )
+
+    if loaded_closed_trades < 31 or old_28_seed_record:
+        migrated["total_closed_trades"] = 31
         migrated["total_tp_hits"] = 11
-        migrated["total_sl_hits"] = 17
-        migrated["total_net_pnl"] = 0.542118
-        migrated["current_consecutive_losses"] = 0
+        migrated["total_sl_hits"] = 20
+        migrated["total_net_pnl"] = -0.609583
+        migrated["current_consecutive_losses"] = 3
         migrated["max_consecutive_losses_seen"] = 6
-        migrated["latest_balance"] = 33.1018
+        migrated["latest_balance"] = 31.9398
         corrected_record_seed = True
     else:
         migrated["total_closed_trades"] = loaded_closed_trades
-        migrated["total_tp_hits"] = int(migrated.get("total_tp_hits") or 0)
-        migrated["total_sl_hits"] = int(migrated.get("total_sl_hits") or 0)
-        migrated["total_net_pnl"] = float(migrated.get("total_net_pnl") or 0.0)
+        migrated["total_tp_hits"] = loaded_tp_hits
+        migrated["total_sl_hits"] = loaded_sl_hits
+        migrated["total_net_pnl"] = loaded_net_pnl
         migrated["latest_balance"] = float(migrated.get("latest_balance") or 0.0)
 
     if corrected_record_seed:
