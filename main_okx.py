@@ -22,7 +22,7 @@ NFI_URL = (
 )
 
 EXPECTED_CORRECTED_SHA256 = (
-    "72834272c520c3cfb3adef3c7e77f52208557c129cfce6441f86e5a120e0b865"
+    "8d6f1485aa4afcce82cec9b3516828a315642cca3370f41ce8512edaa7596477"
 )
 
 ROOT = Path(os.getenv("BOT_ROOT", "/freqtrade"))
@@ -98,9 +98,7 @@ def download_corrected_nfi() -> None:
         )
 
         if existing_hash == EXPECTED_CORRECTED_SHA256:
-            log(
-                "Pinned corrected NFI source already present"
-            )
+            log("Pinned corrected NFI source already present")
             return
 
     last_error: Exception | None = None
@@ -134,8 +132,7 @@ def download_corrected_nfi() -> None:
 
             if replacements != 1:
                 raise RuntimeError(
-                    "Could not lock "
-                    "startup_candle_count to 800"
+                    "Could not lock startup_candle_count to 800"
                 )
 
             encoded = source.encode("utf-8")
@@ -143,8 +140,7 @@ def download_corrected_nfi() -> None:
 
             if actual_hash != EXPECTED_CORRECTED_SHA256:
                 raise RuntimeError(
-                    "Pinned NFI hash mismatch "
-                    "after correction: "
+                    "Pinned NFI hash mismatch after correction: "
                     f"{actual_hash}"
                 )
 
@@ -168,8 +164,7 @@ def download_corrected_nfi() -> None:
                 time.sleep(3 * attempt)
 
     raise RuntimeError(
-        f"Unable to prepare NFI source: "
-        f"{last_error}"
+        f"Unable to prepare NFI source: {last_error}"
     )
 
 
@@ -183,9 +178,7 @@ from freqtrade.persistence import Trade
 from NostalgiaForInfinityX7 import NostalgiaForInfinityX7
 
 
-class NFIX7FuturesF2Forward(
-    NostalgiaForInfinityX7
-):
+class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
 
     INTERFACE_VERSION = 3
 
@@ -267,12 +260,9 @@ class NFIX7FuturesF2Forward(
         metadata: dict,
     ) -> DataFrame:
 
-        dataframe = (
-            super()
-            .populate_entry_trend(
-                dataframe,
-                metadata,
-            )
+        dataframe = super().populate_entry_trend(
+            dataframe,
+            metadata,
         )
 
         # Long-only forward test.
@@ -777,6 +767,7 @@ def static_verify(
 
 
 def start_freqtrade() -> None:
+
     command = [
         "freqtrade",
         "trade",
@@ -808,6 +799,7 @@ def start_freqtrade() -> None:
 
 
 def main() -> None:
+
     USER_DATA.mkdir(
         parents=True,
         exist_ok=True,
@@ -852,10 +844,12 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+
     try:
         main()
 
     except Exception as exc:
+
         log(
             f"FATAL: {exc}"
         )
