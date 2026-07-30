@@ -56,14 +56,13 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def get_secret(*namesdef sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).he: str) -> str:
+def get_secret(*names: str) -> str:
     for name in names:
         value = os.getenv(name, "").strip()
+
         if value:
             return value
 
-    # Compatibility with existing config_okx.py
     try:
         from config_okx import API_KEY as file_api_key
         from config_okx import SECRET_KEY as file_secret_key
@@ -77,6 +76,7 @@ def get_secret(*namesdef sha256_bytes(data: bytes) -> str:
 
         for name in names:
             value = mapping.get(name, "").strip()
+
             if value:
                 return value
 
@@ -87,28 +87,46 @@ def get_secret(*namesdef sha256_bytes(data: bytes) -> str:
 
 
 def download_corrected_nfi() -> None:
-    STRATEGY_DIR.mkdir(parents=True, exist_ok=True)
+    STRATEGY_DIR.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     if NFI_FILE.exists():
-        existing_hash = sha256_bytes(NFI_FILE.read_bytes())
+        existing_hash = sha256_bytes(
+            NFI_FILE.read_bytes()
+        )
 
         if existing_hash == EXPECTED_CORRECTED_SHA256:
-            log("Pinned corrected NFI source already present")
+            log(
+                "Pinned corrected NFI source already present"
+            )
             return
 
     last_error: Exception | None = None
 
     for attempt in range(1, 4):
         try:
-            log(f"Downloading pinned NFI source: attempt {attempt}/3")
+            log(
+                f"Downloading pinned NFI source: "
+                f"attempt {attempt}/3"
+            )
 
-            response = requests.get(NFI_URL, timeout=45)
+            response = requests.get(
+                NFI_URL,
+                timeout=45,
+            )
+
             response.raise_for_status()
 
             source = response.text
 
             source, replacements = re.subn(
-                r"startup_candle_count\s*:\s*int\s*=\s*\d+",
+                (
+                    r"startup_candle_count"
+                    r"(?:\s*:\s*int)?"
+                    r"\s*=\s*\d+"
+                ),
                 "startup_candle_count: int = 800",
                 source,
                 count=1,
@@ -116,7 +134,8 @@ def download_corrected_nfi() -> None:
 
             if replacements != 1:
                 raise RuntimeError(
-                    "Could not lock startup_candle_count to 800"
+                    "Could not lock "
+                    "startup_candle_count to 800"
                 )
 
             encoded = source.encode("utf-8")
@@ -124,28 +143,37 @@ def download_corrected_nfi() -> None:
 
             if actual_hash != EXPECTED_CORRECTED_SHA256:
                 raise RuntimeError(
-                    "Pinned NFI hash mismatch after correction: "
+                    "Pinned NFI hash mismatch "
+                    "after correction: "
                     f"{actual_hash}"
                 )
 
             NFI_FILE.write_bytes(encoded)
 
-            log(f"NFI source verified: {actual_hash}")
+            log(
+                f"NFI source verified: "
+                f"{actual_hash}"
+            )
+
             return
 
         except Exception as exc:
             last_error = exc
-            log(f"NFI download failed: {exc}")
+
+            log(
+                f"NFI download failed: {exc}"
+            )
 
             if attempt < 3:
                 time.sleep(3 * attempt)
 
     raise RuntimeError(
-        f"Unable to prepare NFI source: {last_error}"
+        f"Unable to prepare NFI source: "
+        f"{last_error}"
     )
 
 
-WRAPPER_SOURCE = r'''
+WRAPPER_SOURCE = r"""
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -155,17 +183,21 @@ from freqtrade.persistence import Trade
 from NostalgiaForInfinityX7 import NostalgiaForInfinityX7
 
 
-class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
+class NFIX7FuturesF2Forward(
+    NostalgiaForInfinityX7
+):
 
     INTERFACE_VERSION = 3
 
-    # At 5x leverage this is approximately a 10% price move.
+    # At 5x leverage this is approximately
+    # a 10% adverse price movement.
     stoploss = -0.50
 
     trailing_stop = False
     use_custom_stoploss = False
 
-    # Initial signals stay active, but every extra entry is disabled.
+    # Keep original initial signals,
+    # but disable all extra entries.
     grinding_enable = True
     position_adjustment_enable = False
     max_entry_position_adjustment = 0
@@ -179,8 +211,11 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
     futures_max_open_trades_long = 2
     futures_max_open_trades_short = 0
 
+    def __init__(
+        self,
+        config: dict,
+    ) -> None:
 
-    def __init__(self, config: dict) -> None:
         super().__init__(config)
 
         self.can_short = False
@@ -194,7 +229,6 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
 
         self.stoploss = -0.50
         self.trailing_stop = False
-
 
     @property
     def protections(self):
@@ -227,23 +261,24 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             },
         ]
 
-
     def populate_entry_trend(
         self,
         dataframe: DataFrame,
         metadata: dict,
     ) -> DataFrame:
 
-        dataframe = super().populate_entry_trend(
-            dataframe,
-            metadata,
+        dataframe = (
+            super()
+            .populate_entry_trend(
+                dataframe,
+                metadata,
+            )
         )
 
         # Long-only forward test.
         dataframe.loc[:, "enter_short"] = 0
 
         return dataframe
-
 
     def custom_stake_amount(
         self,
@@ -259,8 +294,9 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         **kwargs,
     ) -> float:
 
-        # Config allows 30% of wallet across two slots.
-        # Approximately 15% margin per position.
+        # Config allows 30% total wallet
+        # across maximum two slots.
+        # Approximately 15% margin each.
 
         stake = min(
             float(proposed_stake),
@@ -274,7 +310,6 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             )
 
         return stake
-
 
     def leverage(
         self,
@@ -292,7 +327,6 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             5.0,
             float(max_leverage),
         )
-
 
     def adjust_trade_position(
         self,
@@ -312,12 +346,11 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         # Absolute lock:
         # no DCA
         # no rebuy
-        # no grind order
+        # no grinding order
         # no averaging
         # no pyramiding
 
         return None
-
 
     def custom_exit(
         self,
@@ -344,7 +377,6 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             **kwargs,
         )
 
-
     def confirm_trade_exit(
         self,
         pair: str,
@@ -358,8 +390,9 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         **kwargs,
     ) -> bool:
 
-        # Never allow original NFI code to reject
-        # stop-loss or emergency exits.
+        # Never allow original NFI code
+        # to reject stop-loss,
+        # liquidation or emergency exits.
 
         if exit_reason in {
             "stop_loss",
@@ -370,6 +403,7 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         }:
 
             self._remove_profit_target(pair)
+
             return True
 
         return super().confirm_trade_exit(
@@ -383,21 +417,28 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             current_time=current_time,
             **kwargs,
         )
-'''
+"""
 
 
 def write_wrapper() -> None:
-    STRATEGY_DIR.mkdir(parents=True, exist_ok=True)
+    STRATEGY_DIR.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     WRAPPER_FILE.write_text(
         WRAPPER_SOURCE,
         encoding="utf-8",
     )
 
-    log("Futures F2 wrapper written")
+    log(
+        "Futures F2 wrapper written"
+    )
 
 
-def write_config(live_enabled: bool) -> None:
+def write_config(
+    live_enabled: bool,
+) -> None:
 
     api_key = get_secret(
         "BYBIT_API_KEY",
@@ -419,33 +460,50 @@ def write_config(live_enabled: bool) -> None:
         "",
     ).strip()
 
-    if live_enabled and (not api_key or not api_secret):
+    if live_enabled and (
+        not api_key
+        or not api_secret
+    ):
         raise RuntimeError(
-            "LIVE_ENABLE=true but Bybit API key or secret is missing. "
-            "API_KEY/SECRET_KEY and BYBIT_API_KEY/BYBIT_API_SECRET "
+            "LIVE_ENABLE=true but Bybit "
+            "API key or secret is missing. "
+            "API_KEY/SECRET_KEY and "
+            "BYBIT_API_KEY/BYBIT_API_SECRET "
             "are both supported."
         )
 
     config = {
-        "$schema": "https://schema.freqtrade.io/schema.json",
+        "$schema": (
+            "https://schema.freqtrade.io/"
+            "schema.json"
+        ),
 
-        "bot_name": "AUTO_TRADE_NFI_X7_FUTURES_F2_FORWARD",
+        "bot_name": (
+            "AUTO_TRADE_NFI_X7_"
+            "FUTURES_F2_FORWARD"
+        ),
 
         "dry_run": not live_enabled,
+
         "dry_run_wallet": float(
-            os.getenv("DRY_RUN_WALLET", "21")
+            os.getenv(
+                "DRY_RUN_WALLET",
+                "21",
+            )
         ),
 
         "trading_mode": "futures",
         "margin_mode": "isolated",
+
+        "liquidation_buffer": 0.08,
 
         "max_open_trades": 2,
 
         "stake_currency": "USDT",
         "stake_amount": "unlimited",
 
-        # 30% total wallet margin / 2 slots
-        # approximately 15% margin per position.
+        # 30% total wallet margin /
+        # maximum two slots.
         "tradable_balance_ratio": 0.30,
 
         "fiat_display_currency": "USD",
@@ -457,12 +515,14 @@ def write_config(live_enabled: bool) -> None:
         "ignore_roi_if_entry_signal": True,
 
         "force_entry_enable": False,
+
         "initial_state": "running",
 
         "cancel_open_orders_on_exit": True,
 
         "db_url": (
-            "sqlite:////freqtrade/user_data/tradesv3.sqlite"
+            "sqlite:////freqtrade/"
+            "user_data/tradesv3.sqlite"
         ),
 
         "exchange": {
@@ -473,6 +533,7 @@ def write_config(live_enabled: bool) -> None:
 
             "ccxt_config": {
                 "enableRateLimit": True,
+
                 "options": {
                     "defaultType": "swap",
                 },
@@ -480,6 +541,7 @@ def write_config(live_enabled: bool) -> None:
 
             "ccxt_async_config": {
                 "enableRateLimit": True,
+
                 "options": {
                     "defaultType": "swap",
                 },
@@ -488,7 +550,10 @@ def write_config(live_enabled: bool) -> None:
             "pair_whitelist": PAIRS,
 
             "pair_blacklist": [
-                ".*(BULL|BEAR|UP|DOWN|3L|3S|5L|5S)/.*"
+                (
+                    ".*(BULL|BEAR|UP|DOWN|"
+                    "3L|3S|5L|5S)/.*"
+                )
             ],
         },
 
@@ -500,8 +565,10 @@ def write_config(live_enabled: bool) -> None:
 
         "entry_pricing": {
             "price_side": "same",
+
             "use_order_book": True,
             "order_book_top": 1,
+
             "price_last_balance": 0.0,
 
             "check_depth_of_market": {
@@ -512,6 +579,7 @@ def write_config(live_enabled: bool) -> None:
 
         "exit_pricing": {
             "price_side": "same",
+
             "use_order_book": True,
             "order_book_top": 1,
         },
@@ -519,12 +587,16 @@ def write_config(live_enabled: bool) -> None:
         "order_types": {
             "entry": "market",
             "exit": "market",
+
             "emergency_exit": "market",
+
             "force_entry": "market",
             "force_exit": "market",
 
             "stoploss": "market",
+
             "stoploss_on_exchange": True,
+
             "stoploss_on_exchange_interval": 60,
         },
 
@@ -538,31 +610,41 @@ def write_config(live_enabled: bool) -> None:
         "unfilledtimeout": {
             "entry": 1,
             "exit": 1,
+
             "exit_timeout_count": 0,
+
             "unit": "minutes",
         },
 
         "telegram": {
             "enabled": bool(
-                telegram_token and chat_id
+                telegram_token
+                and chat_id
             ),
 
             "token": telegram_token,
             "chat_id": chat_id,
 
             "reload": True,
+
             "balance_dust_level": 0.01,
         },
 
         "api_server": {
             "enabled": False,
+
             "listen_ip_address": "0.0.0.0",
             "listen_port": 8080,
+
             "verbosity": "error",
+
             "enable_openapi": False,
+
             "jwt_secret_key": "",
             "ws_token": "",
+
             "CORS_origins": [],
+
             "username": "",
             "password": "",
         },
@@ -574,7 +656,10 @@ def write_config(live_enabled: bool) -> None:
     }
 
     CONFIG_FILE.write_text(
-        json.dumps(config, indent=2),
+        json.dumps(
+            config,
+            indent=2,
+        ),
         encoding="utf-8",
     )
 
@@ -585,15 +670,21 @@ def write_config(live_enabled: bool) -> None:
     )
 
 
-def static_verify(live_enabled: bool) -> None:
+def static_verify(
+    live_enabled: bool,
+) -> None:
 
     nfi_hash = sha256_bytes(
         NFI_FILE.read_bytes()
     )
 
-    if nfi_hash != EXPECTED_CORRECTED_SHA256:
+    if (
+        nfi_hash
+        != EXPECTED_CORRECTED_SHA256
+    ):
         raise RuntimeError(
-            f"NFI source verification failed: {nfi_hash}"
+            "NFI source verification failed: "
+            f"{nfi_hash}"
         )
 
     config = json.loads(
@@ -602,13 +693,24 @@ def static_verify(live_enabled: bool) -> None:
         )
     )
 
-    assert config["trading_mode"] == "futures"
-    assert config["margin_mode"] == "isolated"
+    assert (
+        config["trading_mode"]
+        == "futures"
+    )
 
-    assert config["max_open_trades"] == 2
+    assert (
+        config["margin_mode"]
+        == "isolated"
+    )
 
-    assert config["dry_run"] is (
-        not live_enabled
+    assert (
+        config["max_open_trades"]
+        == 2
+    )
+
+    assert (
+        config["dry_run"]
+        is not live_enabled
     )
 
     assert (
@@ -617,7 +719,10 @@ def static_verify(live_enabled: bool) -> None:
         is True
     )
 
-    assert config["stoploss_price_type"] == "mark"
+    assert (
+        config["stoploss_price_type"]
+        == "mark"
+    )
 
     assert (
         len(
@@ -632,9 +737,21 @@ def static_verify(live_enabled: bool) -> None:
     )
 
     required = [
-        "position_adjustment_enable = False",
-        "max_entry_position_adjustment = 0",
-        'dataframe.loc[:, "enter_short"] = 0',
+        (
+            "position_adjustment_enable "
+            "= False"
+        ),
+
+        (
+            "max_entry_position_adjustment "
+            "= 0"
+        ),
+
+        (
+            'dataframe.loc[:, '
+            '"enter_short"] = 0'
+        ),
+
         "return min(",
         "return None",
     ]
@@ -642,21 +759,24 @@ def static_verify(live_enabled: bool) -> None:
     for token in required:
         if token not in wrapper:
             raise RuntimeError(
-                f"Wrapper verification failed: {token}"
+                "Wrapper verification failed: "
+                f"{token}"
             )
 
-    log("STATIC VERIFY PASS")
+    log(
+        "STATIC VERIFY PASS"
+    )
 
     log(
         "5x isolated | "
         "max 2 positions | "
-        "approximately 15% margin per slot | "
+        "approximately 15% margin "
+        "per slot | "
         "DCA disabled"
     )
 
 
 def start_freqtrade() -> None:
-
     command = [
         "freqtrade",
         "trade",
@@ -672,11 +792,14 @@ def start_freqtrade() -> None:
 
         "--logfile",
         str(
-            LOG_DIR / "freqtrade.log"
+            LOG_DIR
+            / "freqtrade.log"
         ),
     ]
 
-    log("Starting Freqtrade")
+    log(
+        "Starting Freqtrade"
+    )
 
     os.execvp(
         command[0],
@@ -685,7 +808,6 @@ def start_freqtrade() -> None:
 
 
 def main() -> None:
-
     USER_DATA.mkdir(
         parents=True,
         exist_ok=True,
@@ -701,8 +823,9 @@ def main() -> None:
         exist_ok=True,
     )
 
-    # Safe first deployment:
-    # LIVE_ENABLE=false means no real orders.
+    # Safe first deployment.
+    # false means no real orders.
+
     live_enabled = (
         os.getenv(
             "LIVE_ENABLE",
@@ -714,9 +837,17 @@ def main() -> None:
     )
 
     download_corrected_nfi()
+
     write_wrapper()
-    write_config(live_enabled)
-    static_verify(live_enabled)
+
+    write_config(
+        live_enabled
+    )
+
+    static_verify(
+        live_enabled
+    )
+
     start_freqtrade()
 
 
@@ -725,5 +856,8 @@ if __name__ == "__main__":
         main()
 
     except Exception as exc:
-        log(f"FATAL: {exc}")
+        log(
+            f"FATAL: {exc}"
+        )
+
         raise
