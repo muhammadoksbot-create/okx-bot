@@ -98,7 +98,9 @@ def download_corrected_nfi() -> None:
         )
 
         if existing_hash == EXPECTED_CORRECTED_SHA256:
-            log("Pinned corrected NFI source already present")
+            log(
+                "Pinned corrected NFI source already present"
+            )
             return
 
     last_error: Exception | None = None
@@ -132,7 +134,8 @@ def download_corrected_nfi() -> None:
 
             if replacements != 1:
                 raise RuntimeError(
-                    "Could not lock startup_candle_count to 800"
+                    "Could not lock "
+                    "startup_candle_count to 800"
                 )
 
             encoded = source.encode("utf-8")
@@ -140,7 +143,8 @@ def download_corrected_nfi() -> None:
 
             if actual_hash != EXPECTED_CORRECTED_SHA256:
                 raise RuntimeError(
-                    "Pinned NFI hash mismatch after correction: "
+                    "Pinned NFI hash mismatch "
+                    "after correction: "
                     f"{actual_hash}"
                 )
 
@@ -164,7 +168,8 @@ def download_corrected_nfi() -> None:
                 time.sleep(3 * attempt)
 
     raise RuntimeError(
-        f"Unable to prepare NFI source: {last_error}"
+        f"Unable to prepare NFI source: "
+        f"{last_error}"
     )
 
 
@@ -178,23 +183,30 @@ from freqtrade.persistence import Trade
 from NostalgiaForInfinityX7 import NostalgiaForInfinityX7
 
 
-class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
+class NFIX7FuturesF2Forward(
+    NostalgiaForInfinityX7
+):
 
     INTERFACE_VERSION = 3
 
-    # At 5x leverage this is approximately
-    # a 10% adverse price movement.
+    # Corrected warm-up used by this strategy.
+    startup_candle_count = 800
+
+    # At 5x leverage:
+    # -0.50 account-risk is approximately
+    # a -10% adverse price movement before fees.
     stoploss = -0.50
 
     trailing_stop = False
     use_custom_stoploss = False
 
-    # Keep original initial signals,
-    # but disable all extra entries.
+    # Keep initial NFI signals.
+    # Disable every additional entry.
     grinding_enable = True
     position_adjustment_enable = False
     max_entry_position_adjustment = 0
 
+    # Long-only.
     can_short = False
 
     futures_mode_leverage = 5.0
@@ -210,6 +222,8 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
     ) -> None:
 
         super().__init__(config)
+
+        self.startup_candle_count = 800
 
         self.can_short = False
 
@@ -284,9 +298,9 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         **kwargs,
     ) -> float:
 
-        # Config allows 30% total wallet
-        # across maximum two slots.
-        # Approximately 15% margin each.
+        # Config allocates 30% total wallet
+        # across maximum two positions.
+        # Approximately 15% margin per position.
 
         stake = min(
             float(proposed_stake),
@@ -294,9 +308,12 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         )
 
         if min_stake is not None:
-            stake = max(
-                stake,
-                float(min_stake),
+            stake = min(
+                float(max_stake),
+                max(
+                    stake,
+                    float(min_stake),
+                ),
             )
 
         return stake
@@ -380,9 +397,8 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         **kwargs,
     ) -> bool:
 
-        # Never allow original NFI code
-        # to reject stop-loss,
-        # liquidation or emergency exits.
+        # Stop-loss, emergency exit and liquidation
+        # must never be rejected by original NFI logic.
 
         if exit_reason in {
             "stop_loss",
@@ -392,7 +408,14 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             "emergency_exit",
         }:
 
-            self._remove_profit_target(pair)
+            remove_target = getattr(
+                self,
+                "_remove_profit_target",
+                None,
+            )
+
+            if callable(remove_target):
+                remove_target(pair)
 
             return True
 
@@ -457,9 +480,8 @@ def write_config(
         raise RuntimeError(
             "LIVE_ENABLE=true but Bybit "
             "API key or secret is missing. "
-            "API_KEY/SECRET_KEY and "
-            "BYBIT_API_KEY/BYBIT_API_SECRET "
-            "are both supported."
+            "Existing API_KEY and SECRET_KEY "
+            "variables are supported."
         )
 
     config = {
@@ -492,8 +514,8 @@ def write_config(
         "stake_currency": "USDT",
         "stake_amount": "unlimited",
 
-        # 30% total wallet margin /
-        # maximum two slots.
+        # 30% total wallet margin
+        # across maximum two positions.
         "tradable_balance_ratio": 0.30,
 
         "fiat_display_currency": "USD",
@@ -526,6 +548,7 @@ def write_config(
 
                 "options": {
                     "defaultType": "swap",
+                    "defaultSettle": "USDT",
                 },
             },
 
@@ -534,6 +557,7 @@ def write_config(
 
                 "options": {
                     "defaultType": "swap",
+                    "defaultSettle": "USDT",
                 },
             },
 
@@ -553,8 +577,10 @@ def write_config(
             }
         ],
 
+        # Market entry orders require
+        # price_side = other.
         "entry_pricing": {
-            "price_side": "same",
+            "price_side": "other",
 
             "use_order_book": True,
             "order_book_top": 1,
@@ -567,11 +593,15 @@ def write_config(
             },
         },
 
+        # Market exit orders also use
+        # price_side = other.
         "exit_pricing": {
-            "price_side": "same",
+            "price_side": "other",
 
             "use_order_book": True,
             "order_book_top": 1,
+
+            "price_last_balance": 0.0,
         },
 
         "order_types": {
@@ -704,6 +734,18 @@ def static_verify(
     )
 
     assert (
+        config["entry_pricing"]
+        ["price_side"]
+        == "other"
+    )
+
+    assert (
+        config["exit_pricing"]
+        ["price_side"]
+        == "other"
+    )
+
+    assert (
         config["order_types"]
         ["stoploss_on_exchange"]
         is True
@@ -728,6 +770,11 @@ def static_verify(
 
     required = [
         (
+            "startup_candle_count "
+            "= 800"
+        ),
+
+        (
             "position_adjustment_enable "
             "= False"
         ),
@@ -742,7 +789,11 @@ def static_verify(
             '"enter_short"] = 0'
         ),
 
-        "return min(",
+        (
+            "return min(\n"
+            "            5.0"
+        ),
+
         "return None",
     ]
 
@@ -762,7 +813,8 @@ def static_verify(
         "max 2 positions | "
         "approximately 15% margin "
         "per slot | "
-        "DCA disabled"
+        "DCA disabled | "
+        "market pricing fixed"
     )
 
 
@@ -815,7 +867,7 @@ def main() -> None:
         exist_ok=True,
     )
 
-    # Safe first deployment.
+    # Safe default:
     # false means no real orders.
 
     live_enabled = (
