@@ -5,28 +5,36 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Optional
 
 import requests
 
 
 # ============================================================
-# AUTO TRADE - NFI X7 FUTURES F2 SIGNAL FIX
+# AUTO TRADE V2 - NFI X7 FUTURES - 7X LIVE CANDIDATE
 # ============================================================
 #
-# Purpose of this revision:
-# - Keep Bybit USDT perpetual futures
-# - Keep 5x isolated leverage
-# - Keep max 2 simultaneous positions
-# - Keep approximately 15% wallet margin per slot
-# - Keep DCA / rebuy / grinding / pyramiding disabled
-# - Restore NFI's futures-native signal direction handling
-#   (the previous wrapper forced can_short=False and then erased
-#   every enter_short signal, which can suppress the active X7
-#   futures entry side entirely)
+# Based on the previously used NFI X7 F2 signal-fix bootstrap.
 #
-# LIVE_ENABLE behavior is unchanged.
+# LOCKED BEHAVIOR:
+# - Bybit USDT linear perpetual futures
+# - NFI X7 native LONG + SHORT signals
+# - 7x isolated leverage
+# - max 2 simultaneous positions
+# - 30% total wallet allocation => ~15% margin per slot
+# - DCA / rebuy / averaging / pyramiding disabled
+# - exchange stoploss enabled, MarkPrice trigger
+# - maximum hold 30 days
+# - 10-pair universe used by the tested candidate
+#
+# SAFETY:
+# - LIVE_ENABLE defaults to false.
+# - Set LIVE_ENABLE=true only when you intentionally want real orders.
 # ============================================================
+
+VERSION = "AUTO_TRADE_NFI_X7_7X_LIVE_CANDIDATE_V1"
 
 PINNED_COMMIT = "d09bafb3089e669a2d52cfa944490c3a911d2d86"
 
@@ -35,6 +43,7 @@ NFI_URL = (
     f"{PINNED_COMMIT}/NostalgiaForInfinityX7.py"
 )
 
+# Hash of the pinned source after startup_candle_count is corrected to 800.
 EXPECTED_CORRECTED_SHA256 = (
     "8d6f1485aa4afcce82cec9b3516828a315642cca3370f41ce8512edaa7596477"
 )
@@ -45,8 +54,12 @@ STRATEGY_DIR = USER_DATA / "strategies"
 LOG_DIR = USER_DATA / "logs"
 
 NFI_FILE = STRATEGY_DIR / "NostalgiaForInfinityX7.py"
-WRAPPER_FILE = STRATEGY_DIR / "NFIX7FuturesF2Forward.py"
+WRAPPER_FILE = STRATEGY_DIR / "NFIX7Futures7xLive.py"
 CONFIG_FILE = USER_DATA / "config.json"
+
+LEVERAGE = 7.0
+MAX_OPEN_TRADES = 2
+TRADABLE_BALANCE_RATIO = 0.30
 
 PAIRS = [
     "BTC/USDT:USDT",
@@ -63,7 +76,8 @@ PAIRS = [
 
 
 def log(message: str) -> None:
-    print(f"[BOOT] {message}", flush=True)
+    now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    print(f"[{now}] [BOOT] {message}", flush=True)
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -76,7 +90,8 @@ def get_secret(*names: str) -> str:
         if value:
             return value
 
-    # Backward-compatible fallback only. Environment variables win.
+    # Backward-compatible fallback for the user's old deployment.
+    # Environment variables still take priority.
     try:
         from config_okx import API_KEY as file_api_key
         from config_okx import SECRET_KEY as file_secret_key
@@ -112,17 +127,12 @@ def download_corrected_nfi() -> None:
     for attempt in range(1, 4):
         try:
             log(f"Downloading pinned NFI source: attempt {attempt}/3")
-
             response = requests.get(NFI_URL, timeout=45)
             response.raise_for_status()
             source = response.text
 
             source, replacements = re.subn(
-                (
-                    r"startup_candle_count"
-                    r"(?:\s*:\s*int)?"
-                    r"\s*=\s*\d+"
-                ),
+                r"startup_candle_count(?:\s*:\s*int)?\s*=\s*\d+",
                 "startup_candle_count: int = 800",
                 source,
                 count=1,
@@ -162,49 +172,43 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from freqtrade.persistence import Trade
-
 from NostalgiaForInfinityX7 import NostalgiaForInfinityX7
 
 
-class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
+class NFIX7Futures7xLive(NostalgiaForInfinityX7):
 
     INTERFACE_VERSION = 3
 
-    # Corrected warm-up already validated in the prior audit.
     startup_candle_count = 800
 
-    # Existing forward-test stop behavior is kept unchanged here.
+    # Stop behavior used by the tested NFI forward wrapper.
     stoploss = -0.50
     trailing_stop = False
     use_custom_stoploss = False
 
-    # IMPORTANT SIGNAL FIX:
-    # X7's futures mode is designed to expose futures short signals.
-    # The previous wrapper forced can_short=False AND erased every
-    # enter_short value after the parent strategy calculated signals.
-    # That suppression is removed in this revision.
+    # Native futures LONG + SHORT.
     can_short = True
 
-    # Preserve the parent NFI signal/exit feature flag, but block every
-    # additional entry through position_adjustment_enable=False and the
-    # adjust_trade_position() hard return below.
+    # Keep the parent feature flag available for its internal signal logic,
+    # but hard-block every extra position adjustment below.
     grinding_enable = True
     position_adjustment_enable = False
     max_entry_position_adjustment = 0
 
-    futures_mode_leverage = 5.0
-    futures_mode_leverage_rebuy_mode = 5.0
-    futures_mode_leverage_grind_mode = 5.0
+    # 7x candidate.
+    futures_mode_leverage = 7.0
+    futures_mode_leverage_rebuy_mode = 7.0
+    futures_mode_leverage_grind_mode = 7.0
 
-    # Freqtrade's config max_open_trades=2 remains the portfolio cap.
+    # Portfolio cap remains controlled by config max_open_trades=2.
     futures_max_open_trades_long = 2
     futures_max_open_trades_short = 2
 
     def __init__(self, config: dict) -> None:
         super().__init__(config)
 
-        # Parent X7 changes some values at runtime depending on exchange
-        # and trading mode. Re-apply only the locked forward-test controls.
+        # Parent NFI may alter settings at runtime.
+        # Re-lock only the candidate controls.
         self.startup_candle_count = 800
         self.can_short = True
 
@@ -212,9 +216,9 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         self.position_adjustment_enable = False
         self.max_entry_position_adjustment = 0
 
-        self.futures_mode_leverage = 5.0
-        self.futures_mode_leverage_rebuy_mode = 5.0
-        self.futures_mode_leverage_grind_mode = 5.0
+        self.futures_mode_leverage = 7.0
+        self.futures_mode_leverage_rebuy_mode = 7.0
+        self.futures_mode_leverage_grind_mode = 7.0
 
         self.futures_max_open_trades_long = 2
         self.futures_max_open_trades_short = 2
@@ -224,9 +228,8 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
 
     @property
     def protections(self):
-        # 5-minute timeframe:
-        # 48 candles = 4 hours
-        # 288 candles = 24 hours
+        # NFI timeframe = 5m.
+        # 48 candles = 4h, 288 candles = 24h.
         return [
             {
                 "method": "CooldownPeriod",
@@ -251,9 +254,8 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
             },
         ]
 
-    # DO NOT override populate_entry_trend here.
-    # Parent NFI X7 now supplies its native futures enter_long/enter_short
-    # columns without the old wrapper deleting the short side.
+    # DO NOT override populate_entry_trend().
+    # Parent NFI X7 supplies the native enter_long / enter_short columns.
 
     def custom_stake_amount(
         self,
@@ -268,8 +270,8 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         side: str,
         **kwargs,
     ) -> float:
-        # Config allocates 30% total wallet across maximum two positions.
-        # Intended allocation is approximately 15% margin per position.
+        # Config makes only 30% of wallet tradable.
+        # With two slots this targets about 15% wallet margin per slot.
         stake = min(float(proposed_stake), float(max_stake))
 
         if min_stake is not None:
@@ -291,7 +293,7 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         side: str,
         **kwargs,
     ) -> float:
-        return min(5.0, float(max_leverage))
+        return min(7.0, float(max_leverage))
 
     def adjust_trade_position(
         self,
@@ -307,7 +309,8 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         current_exit_profit: float,
         **kwargs,
     ):
-        # Absolute lock: no DCA, rebuy, grinding, averaging or pyramiding.
+        # Absolute lock:
+        # no DCA, no rebuy, no averaging, no pyramiding.
         return None
 
     def custom_exit(
@@ -343,8 +346,7 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
         current_time: datetime,
         **kwargs,
     ) -> bool:
-        # Stop-loss, emergency exit and liquidation must never be rejected
-        # by original NFI logic.
+        # Never allow original NFI confirmation logic to block hard exits.
         if exit_reason in {
             "stop_loss",
             "stoploss_on_exchange",
@@ -374,7 +376,7 @@ class NFIX7FuturesF2Forward(NostalgiaForInfinityX7):
 def write_wrapper() -> None:
     STRATEGY_DIR.mkdir(parents=True, exist_ok=True)
     WRAPPER_FILE.write_text(WRAPPER_SOURCE, encoding="utf-8")
-    log("Futures F2 signal-fix wrapper written")
+    log("7x long+short wrapper written")
 
 
 def write_config(live_enabled: bool) -> None:
@@ -387,12 +389,12 @@ def write_config(live_enabled: bool) -> None:
     if live_enabled and (not api_key or not api_secret):
         raise RuntimeError(
             "LIVE_ENABLE=true but Bybit API key or secret is missing. "
-            "Existing API_KEY and SECRET_KEY variables are supported."
+            "Existing API_KEY / SECRET_KEY variables are supported."
         )
 
     config = {
         "$schema": "https://schema.freqtrade.io/schema.json",
-        "bot_name": "AUTO_TRADE_NFI_X7_FUTURES_F2_SIGNAL_FIX",
+        "bot_name": VERSION,
         "dry_run": not live_enabled,
         "dry_run_wallet": float(os.getenv("DRY_RUN_WALLET", "21")),
 
@@ -400,12 +402,12 @@ def write_config(live_enabled: bool) -> None:
         "margin_mode": "isolated",
         "liquidation_buffer": 0.08,
 
-        "max_open_trades": 2,
+        "max_open_trades": MAX_OPEN_TRADES,
         "stake_currency": "USDT",
         "stake_amount": "unlimited",
 
-        # 30% total wallet margin across maximum two positions.
-        "tradable_balance_ratio": 0.30,
+        # 30% total wallet margin across max 2 slots.
+        "tradable_balance_ratio": TRADABLE_BALANCE_RATIO,
 
         "fiat_display_currency": "USD",
         "timeframe": "5m",
@@ -523,7 +525,10 @@ def write_config(live_enabled: bool) -> None:
         encoding="utf-8",
     )
 
-    log(f"Config written: live={live_enabled}, pairs={len(PAIRS)}")
+    log(
+        f"Config written: live={live_enabled}, "
+        f"pairs={len(PAIRS)}, leverage={LEVERAGE}x"
+    )
 
 
 def static_verify(live_enabled: bool) -> None:
@@ -540,6 +545,7 @@ def static_verify(live_enabled: bool) -> None:
     assert config["trading_mode"] == "futures"
     assert config["margin_mode"] == "isolated"
     assert config["max_open_trades"] == 2
+    assert config["tradable_balance_ratio"] == 0.30
     assert config["dry_run"] is (not live_enabled)
     assert config["entry_pricing"]["price_side"] == "other"
     assert config["exit_pricing"]["price_side"] == "other"
@@ -550,41 +556,43 @@ def static_verify(live_enabled: bool) -> None:
     wrapper = WRAPPER_FILE.read_text(encoding="utf-8")
 
     required = [
+        "class NFIX7Futures7xLive",
         "startup_candle_count = 800",
         "can_short = True",
         "grinding_enable = True",
         "position_adjustment_enable = False",
         "max_entry_position_adjustment = 0",
+        "futures_mode_leverage = 7.0",
         "futures_max_open_trades_long = 2",
         "futures_max_open_trades_short = 2",
-        "return min(5.0, float(max_leverage))",
+        "return min(7.0, float(max_leverage))",
         "return None",
     ]
 
     for token in required:
         if token not in wrapper:
             raise RuntimeError(
-                "Wrapper verification failed: "
-                f"{token}"
+                f"Wrapper verification failed: {token}"
             )
 
     forbidden = [
         'dataframe.loc[:, "enter_short"] = 0',
         "self.can_short = False",
         "can_short = False",
+        "return min(5.0, float(max_leverage))",
     ]
 
     for token in forbidden:
         if token in wrapper:
             raise RuntimeError(
-                "Signal suppression still present: "
-                f"{token}"
+                f"Forbidden/old behavior still present: {token}"
             )
 
     log("STATIC VERIFY PASS")
     log(
-        "5x isolated | max 2 positions | approximately 15% margin "
-        "per slot | DCA disabled | NFI futures long+short signals enabled"
+        "7x isolated | LONG+SHORT | max 2 positions | "
+        "~15% wallet margin/slot | no DCA/rebuy/pyramiding | "
+        "MarkPrice exchange SL enabled"
     )
 
 
@@ -595,14 +603,22 @@ def start_freqtrade() -> None:
         "--config",
         str(CONFIG_FILE),
         "--strategy",
-        "NFIX7FuturesF2Forward",
+        "NFIX7Futures7xLive",
         "--strategy-path",
         str(STRATEGY_DIR),
         "--logfile",
         str(LOG_DIR / "freqtrade.log"),
     ]
 
-    log("Starting Freqtrade")
+    live_enabled = (
+        os.getenv("LIVE_ENABLE", "false").strip().lower() == "true"
+    )
+
+    log(
+        "Starting Freqtrade in "
+        + ("LIVE REAL-MONEY MODE" if live_enabled else "DRY-RUN MODE")
+    )
+
     os.execvp(command[0], command)
 
 
@@ -611,10 +627,12 @@ def main() -> None:
     STRATEGY_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-    # LIVE_ENABLE behavior is intentionally unchanged.
     live_enabled = (
         os.getenv("LIVE_ENABLE", "false").strip().lower() == "true"
     )
+
+    log(f"Version: {VERSION}")
+    log(f"LIVE_ENABLE={live_enabled}")
 
     download_corrected_nfi()
     write_wrapper()
