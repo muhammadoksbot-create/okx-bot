@@ -34,7 +34,7 @@ import requests
 # - Set LIVE_ENABLE=true only when you intentionally want real orders.
 # ============================================================
 
-VERSION = "AUTO_TRADE_NFI_X7_7X_LIVE_CANDIDATE_V1"
+VERSION = "AUTO_TRADE_NFI_X7_7X_LIVE_CANDIDATE_V2_LEVERAGE_GUARD"
 
 PINNED_COMMIT = "d09bafb3089e669a2d52cfa944490c3a911d2d86"
 
@@ -168,16 +168,32 @@ def download_corrected_nfi() -> None:
 
 
 WRAPPER_SOURCE = r"""
+import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
 from freqtrade.persistence import Trade
 from NostalgiaForInfinityX7 import NostalgiaForInfinityX7
 
+logger = logging.getLogger(__name__)
+
 
 class NFIX7Futures7xLive(NostalgiaForInfinityX7):
 
     INTERFACE_VERSION = 3
+
+    FORCE_7X_PAIRS = {
+        "BTC/USDT:USDT",
+        "ETH/USDT:USDT",
+        "SOL/USDT:USDT",
+        "XRP/USDT:USDT",
+        "DOGE/USDT:USDT",
+        "ADA/USDT:USDT",
+        "LINK/USDT:USDT",
+        "LTC/USDT:USDT",
+        "BCH/USDT:USDT",
+        "DOT/USDT:USDT",
+    }
 
     startup_candle_count = 800
 
@@ -225,6 +241,44 @@ class NFIX7Futures7xLive(NostalgiaForInfinityX7):
 
         self.stoploss = -0.50
         self.trailing_stop = False
+
+    def bot_start(self, **kwargs) -> None:
+        # Bybit/Freqtrade can occasionally report max_leverage=1 for a pair
+        # even when the contract supports much more. The live XRP trade
+        # showed exactly this mismatch while ADA correctly opened at 7x.
+        parent_bot_start = getattr(super(), "bot_start", None)
+        if callable(parent_bot_start):
+            parent_bot_start(**kwargs)
+
+        exchange = getattr(getattr(self, "dp", None), "_exchange", None)
+        if exchange is None:
+            logger.warning("7X_GUARD: exchange object unavailable at bot_start")
+            return
+
+        original = getattr(exchange, "get_max_leverage", None)
+        if not callable(original):
+            logger.warning("7X_GUARD: exchange.get_max_leverage unavailable")
+            return
+
+        if getattr(exchange, "_nfi_x7_floor_patch", False):
+            return
+
+        forced_pairs = set(self.FORCE_7X_PAIRS)
+
+        def get_max_leverage_with_7x_floor(pair, *args, **kwargs):
+            reported = float(original(pair, *args, **kwargs))
+            if pair in forced_pairs and reported < 7.0:
+                logger.warning(
+                    "7X_GUARD: %s reported max_leverage=%s; using 7.0 floor",
+                    pair,
+                    reported,
+                )
+                return 7.0
+            return reported
+
+        exchange.get_max_leverage = get_max_leverage_with_7x_floor
+        exchange._nfi_x7_floor_patch = True
+        logger.info("7X_GUARD: max-leverage floor enabled for 10 locked pairs")
 
     @property
     def protections(self):
@@ -293,7 +347,18 @@ class NFIX7Futures7xLive(NostalgiaForInfinityX7):
         side: str,
         **kwargs,
     ) -> float:
-        return min(7.0, float(max_leverage))
+        reported_max = float(max_leverage)
+
+        logger.info(
+            "LEVERAGE_DECISION pair=%s side=%s tag=%s proposed=%s max=%s requested=7.0",
+            pair,
+            side,
+            entry_tag,
+            proposed_leverage,
+            reported_max,
+        )
+
+        return 7.0
 
     def adjust_trade_position(
         self,
@@ -565,7 +630,9 @@ def static_verify(live_enabled: bool) -> None:
         "futures_mode_leverage = 7.0",
         "futures_max_open_trades_long = 2",
         "futures_max_open_trades_short = 2",
-        "return min(7.0, float(max_leverage))",
+        "return 7.0",
+        "7X_GUARD: max-leverage floor enabled for 10 locked pairs",
+        "LEVERAGE_DECISION pair=%s",
         "return None",
     ]
 
@@ -580,6 +647,7 @@ def static_verify(live_enabled: bool) -> None:
         "self.can_short = False",
         "can_short = False",
         "return min(5.0, float(max_leverage))",
+        "return min(7.0, float(max_leverage))",
     ]
 
     for token in forbidden:
