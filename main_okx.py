@@ -172,6 +172,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
+import pandas as pd
 from freqtrade.persistence import Trade
 from NostalgiaForInfinityX7 import NostalgiaForInfinityX7
 
@@ -310,6 +311,45 @@ class NFIX7Futures7xLive(NostalgiaForInfinityX7):
 
     # DO NOT override populate_entry_trend().
     # Parent NFI X7 supplies the native enter_long / enter_short columns.
+
+    def advise_entry(self, dataframe: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+        # Diagnostic: log latest enter_long/enter_short signals without mutation.
+        try:
+            dataframe = super().advise_entry(dataframe, metadata)
+            
+            pair = metadata.get("pair", "?")
+            if dataframe is None or dataframe.empty:
+                print(f"SIGNAL_AUDIT pair={pair} state=no_dataframe", flush=True)
+                return dataframe
+            
+            row = dataframe.iloc[-1]
+            
+            def _flag(value):
+                try:
+                    if value is None:
+                        return 0
+                    if isinstance(value, float) and value != value:
+                        return 0
+                    return 1 if bool(value) else 0
+                except Exception:
+                    return 0
+            
+            long_signal = _flag(row.get("enter_long", 0))
+            short_signal = _flag(row.get("enter_short", 0))
+            candle = row.get("date", "?")
+            close = row.get("close", "?")
+            tag = row.get("enter_tag", "")
+            
+            print(
+                f"SIGNAL_AUDIT pair={pair} candle={candle} close={close} "
+                f"long={long_signal} short={short_signal} tag={tag}",
+                flush=True,
+            )
+        except Exception as exc:
+            pair = metadata.get("pair", "?")
+            print(f"SIGNAL_AUDIT_ERROR pair={pair} err={exc}", flush=True)
+        
+        return dataframe
 
     def custom_stake_amount(
         self,
@@ -715,3 +755,4 @@ if __name__ == "__main__":
     except Exception as exc:
         log(f"FATAL: {exc}")
         raise
+
