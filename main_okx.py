@@ -311,6 +311,43 @@ class NFIX7Futures7xLive(NostalgiaForInfinityX7):
     # DO NOT override populate_entry_trend().
     # Parent NFI X7 supplies the native enter_long / enter_short columns.
 
+    def advise_entry(self, dataframe, metadata: dict):
+        """
+        Diagnostic-only override: call parent advise_entry, audit signals, return unchanged.
+        Does not mutate any signal columns.
+        """
+        try:
+            # Call parent advise_entry to populate enter_long, enter_short, enter_tag
+            dataframe = super().advise_entry(dataframe, metadata)
+
+            # Audit the latest analyzed row
+            if dataframe is not None and not dataframe.empty:
+                row = dataframe.iloc[-1]
+                pair = metadata.get("pair", "?")
+                candle_date = row.get("date", "?")
+                close = row.get("close", "?")
+                enter_long = 1 if row.get("enter_long") else 0
+                enter_short = 1 if row.get("enter_short") else 0
+                enter_tag = row.get("enter_tag", "")
+
+                logger.info(
+                    "SIGNAL_AUDIT pair=%s candle=%s close=%s enter_long=%s enter_short=%s enter_tag=%s",
+                    pair,
+                    candle_date,
+                    close,
+                    enter_long,
+                    enter_short,
+                    enter_tag,
+                    flush=True,
+                )
+
+            return dataframe
+
+        except Exception as exc:
+            logger.warning("SIGNAL_AUDIT_ERROR: %s", exc, flush=True)
+            # Return dataframe unchanged on error
+            return dataframe
+
     def custom_stake_amount(
         self,
         pair: str,
@@ -634,6 +671,8 @@ def static_verify(live_enabled: bool) -> None:
         "7X_GUARD: max-leverage floor enabled for 10 locked pairs",
         "LEVERAGE_DECISION pair=%s",
         "return None",
+        "SIGNAL_AUDIT pair=%s candle=%s close=%s",
+        "SIGNAL_AUDIT_ERROR",
     ]
 
     for token in required:
@@ -715,3 +754,4 @@ if __name__ == "__main__":
     except Exception as exc:
         log(f"FATAL: {exc}")
         raise
+
